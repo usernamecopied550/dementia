@@ -1,0 +1,73 @@
+component,definition
+Foreign key,"FOREIGN KEY (caregiver_id, patient_id) REFERENCES caregiver_patients(caregiver_id, patient_id) ON DELETE CASCADE"
+Index,CREATE UNIQUE INDEX help_requests_pkey ON public.help_requests USING btree (id)
+Index,"CREATE UNIQUE INDEX one_pending_help_request ON public.help_requests USING btree (patient_id, caregiver_id) WHERE (acknowledged_at IS NULL)"
+Trigger,CREATE TRIGGER set_help_acknowledged_at_trigger BEFORE UPDATE OF acknowledged_at ON public.help_requests FOR EACH ROW EXECUTE FUNCTION set_help_acknowledged_at()
+Realtime,supabase_realtime
+RLS enabled,true
+Column permission,postgres | INSERT | acknowledged_at
+Column permission,postgres | REFERENCES | acknowledged_at
+Column permission,postgres | SELECT | acknowledged_at
+Column permission,postgres | UPDATE | acknowledged_at
+Column permission,postgres | INSERT | caregiver_id
+Column permission,postgres | REFERENCES | caregiver_id
+Column permission,postgres | SELECT | caregiver_id
+Column permission,postgres | UPDATE | caregiver_id
+Column permission,postgres | INSERT | created_at
+Column permission,postgres | REFERENCES | created_at
+Column permission,postgres | SELECT | created_at
+Column permission,postgres | UPDATE | created_at
+Column permission,postgres | INSERT | id
+Column permission,postgres | REFERENCES | id
+Column permission,postgres | SELECT | id
+Column permission,postgres | UPDATE | id
+Column permission,postgres | INSERT | patient_id
+Column permission,postgres | REFERENCES | patient_id
+Column permission,postgres | SELECT | patient_id
+Column permission,postgres | UPDATE | patient_id
+Column permission,authenticated | SELECT | acknowledged_at
+Column permission,authenticated | UPDATE | acknowledged_at
+Column permission,authenticated | INSERT | caregiver_id
+Column permission,authenticated | SELECT | caregiver_id
+Column permission,authenticated | SELECT | created_at
+Column permission,authenticated | SELECT | id
+Column permission,authenticated | INSERT | patient_id
+Column permission,authenticated | SELECT | patient_id
+Column permission,service_role | INSERT | acknowledged_at
+Column permission,service_role | REFERENCES | acknowledged_at
+Column permission,service_role | SELECT | acknowledged_at
+Column permission,service_role | UPDATE | acknowledged_at
+Column permission,service_role | INSERT | caregiver_id
+Column permission,service_role | REFERENCES | caregiver_id
+Column permission,service_role | SELECT | caregiver_id
+Column permission,service_role | UPDATE | caregiver_id
+Column permission,service_role | INSERT | created_at
+Column permission,service_role | REFERENCES | created_at
+Column permission,service_role | SELECT | created_at
+Column permission,service_role | UPDATE | created_at
+Column permission,service_role | INSERT | id
+Column permission,service_role | REFERENCES | id
+Column permission,service_role | SELECT | id
+Column permission,service_role | UPDATE | id
+Column permission,service_role | INSERT | patient_id
+Column permission,service_role | REFERENCES | patient_id
+Column permission,service_role | SELECT | patient_id
+Column permission,service_role | UPDATE | patient_id
+Table permission,postgres | INSERT
+Table permission,postgres | SELECT
+Table permission,postgres | UPDATE
+Table permission,postgres | DELETE
+Table permission,postgres | TRUNCATE
+Table permission,postgres | REFERENCES
+Table permission,postgres | TRIGGER
+Table permission,service_role | INSERT
+Table permission,service_role | SELECT
+Table permission,service_role | UPDATE
+Table permission,service_role | DELETE
+Table permission,service_role | TRUNCATE
+Table permission,service_role | REFERENCES
+Table permission,service_role | TRIGGER
+Table permission,authenticated | SELECT
+Function permissions,"set_help_acknowledged_at() | {=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}"
+Function permissions,"update_patient_profile(text,integer,text) | {postgres=X/postgres,service_role=X/postgres,authenticated=X/postgres}"
+Function permissions,"update_patient_profile(uuid,text,integer,text) | {postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}"

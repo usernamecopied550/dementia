@@ -10,6 +10,7 @@ import 'caregiver_care_plan_screen.dart';
 import 'caregiver_contacts_screen.dart';
 import 'welcome_screen.dart';
 import 'patient_info_screen.dart';
+import '../widgets/help_request_banner.dart';
 
 /// Caregiver side: bottom navigation with 4 tabs.
 class CaregiverHomeScreen extends StatefulWidget {
@@ -218,6 +219,10 @@ class _CaregiverDashboardState extends State<CaregiverDashboard> {
                 ),
                 const SizedBox(height: 18),
                 CaregiverConnectionBanner(onConnectionChanged: widget.onConnectionChanged),
+                if (widget.patientName != null)
+                  HelpRequestBanner(
+                    patientName: widget.patientName!,
+                  ),
                 if (widget.patientName == null) ...[
                   const SizedBox(height: 16),
                   if (!widget.checking) TextButton(onPressed: widget.onConnectionChanged,
