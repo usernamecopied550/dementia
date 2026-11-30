@@ -24,6 +24,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   static const _red = Color(0xFFD32F2F);
 
+  /// How long the green "Help is on the way" stays after the caregiver answers
+  static const _greenDuration = Duration(minutes: 15);
+
   Map<String, dynamic>? _next;
   int _total = 0;
   int _done = 0;
@@ -38,7 +41,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final Set<String> _shownReminders = {};
   bool _reminderShowing = false;
 
-  // Help request state: null = none, 'waiting' = sent, 'coming' = acknowledged
+  // Help request state: null = normal, 'waiting' = sent, 'coming' = answered
   String? _helpStatus;
   bool _sendingHelp = false;
 
@@ -143,11 +146,16 @@ class _HomeScreenState extends State<HomeScreen> {
           .maybeSingle();
 
       if (row == null) {
-        _helpStatus = null;
+        _helpStatus = null; // nothing recent → normal button
       } else if (row['acknowledged_at'] == null) {
-        _helpStatus = 'waiting';
+        _helpStatus = 'waiting'; // sent, caregiver hasn't answered yet
       } else {
-        _helpStatus = 'coming';
+        // Answered: show green only for a short time, then back to normal
+        final answered =
+        DateTime.tryParse(row['acknowledged_at'].toString())?.toUtc();
+        final stillGreen = answered != null &&
+            DateTime.now().toUtc().difference(answered) < _greenDuration;
+        _helpStatus = stillGreen ? 'coming' : null;
       }
     } catch (_) {
       _helpStatus = null;
@@ -323,13 +331,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final yes = await showModalBottomSheet<bool>(
       context: context,
-      isScrollControlled: true, // FIX: sheet can be as tall as it needs
+      isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
       ),
       builder: (sheetContext) => SafeArea(
-        child: SingleChildScrollView( // FIX: scrolls on small screens
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,

@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../constants/colors.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import '../widgets/caregiver_widgets.dart';
 
-/// Caregiver's view of the patient profile.
+/// Caregiver's view of the patient profile (with editing).
 class PatientInfoScreen extends StatefulWidget {
   final VoidCallback? onOpenContacts;
 
@@ -17,6 +18,14 @@ class PatientInfoScreen extends StatefulWidget {
 class _PatientInfoScreenState extends State<PatientInfoScreen> {
   late Future<Map<String, dynamic>?> _profileFuture;
 
+  static const _red = Color(0xFFD32F2F);
+  static const _lightRed = Color(0xFFFDECEC);
+
+  static const _months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+
   @override
   void initState() {
     super.initState();
@@ -27,21 +36,99 @@ class _PatientInfoScreenState extends State<PatientInfoScreen> {
     final db = Supabase.instance.client;
     final uid = db.auth.currentUser?.id;
     if (uid == null) return null;
-    final link = await db.from('caregiver_patients')
-        .select('patient_id').eq('caregiver_id', uid).maybeSingle();
+    final link = await db
+        .from('caregiver_patients')
+        .select('patient_id')
+        .eq('caregiver_id', uid)
+        .limit(1)
+        .maybeSingle();
     if (link == null) return null;
-    final patientId = link['patient_id'];
-    final profile = await db.from('profiles').select('full_name')
-        .eq('id', patientId).single();
-    final contacts = await db.from('contacts')
-        .select('full_name, phone, is_emergency')
-        .eq('patient_id', patientId).order('created_at');
-    return {'name': profile['full_name'], 'contacts': contacts};
+    final patientId = link['patient_id'] as String;
+
+    final profile = await db
+        .from('profiles')
+        .select('full_name, age, condition')
+        .eq('id', patientId)
+        .single();
+
+    final contacts = await db
+        .from('contacts')
+        .select('id')
+        .eq('patient_id', patientId);
+
+    // Latest help request (if any)
+    Map<String, dynamic>? lastHelp;
+    try {
+      lastHelp = await db
+          .from('help_requests')
+          .select('created_at, acknowledged_at')
+          .eq('patient_id', patientId)
+          .eq('caregiver_id', uid)
+          .order('created_at', ascending: false)
+          .limit(1)
+          .maybeSingle();
+    } catch (_) {
+      lastHelp = null;
+    }
+
+    return {
+      'patientId': patientId,
+      'name': profile['full_name'],
+      'age': profile['age'],
+      'condition': profile['condition'],
+      'contactCount': (contacts as List).length,
+      'lastHelp': lastHelp,
+    };
   }
 
   void _retry() {
-    setState(() => _profileFuture = _load());
+    setState(() {
+      _profileFuture = _load();
+    });
   }
+
+  /// "today at 14:08" / "yesterday at 09:30" / "28 Nov at 17:00"
+  String _when(String? iso) {
+    if (iso == null) return '';
+    final d = DateTime.tryParse(iso)?.toLocal();
+    if (d == null) return '';
+    final time =
+        '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(d.year, d.month, d.day);
+    final diff = today.difference(day).inDays;
+    if (diff == 0) return 'today at $time';
+    if (diff == 1) return 'yesterday at $time';
+    return '${d.day} ${_months[d.month - 1]} at $time';
+  }
+
+  // ---------- Edit ----------
+
+  Future<void> _openEditor(Map<String, dynamic> data) async {
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => _EditPatientSheet(
+        patientId: data['patientId'] as String,
+        name: (data['name'] ?? '').toString(),
+        age: data['age'] as int?,
+        condition: (data['condition'] ?? '').toString(),
+      ),
+    );
+    if (saved == true && mounted) {
+      _retry();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Patient information saved')),
+      );
+    }
+  }
+
+  // ---------- Build ----------
 
   @override
   Widget build(BuildContext context) {
@@ -52,13 +139,14 @@ class _PatientInfoScreenState extends State<PatientInfoScreen> {
           return const Center(child: CircularProgressIndicator());
         }
         if (snapshot.hasError) {
-          return Center(child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('Could not load patient profile.'),
-              TextButton(onPressed: _retry, child: const Text('Retry')),
-            ],
-          ));
+          return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Could not load patient profile.'),
+                  TextButton(onPressed: _retry, child: const Text('Retry')),
+                ],
+              ));
         }
         final data = snapshot.data;
         if (data == null) {
@@ -66,20 +154,39 @@ class _PatientInfoScreenState extends State<PatientInfoScreen> {
         }
         final rawName = (data['name'] ?? '').toString().trim();
         final name = rawName.isEmpty ? 'Patient' : rawName;
-        final initials = name.split(RegExp(r'\s+')).take(2)
-            .map((part) => part.characters.first.toUpperCase()).join();
-        final contacts = List<Map<String, dynamic>>.from(data['contacts'] as List);
-        final emergency = contacts.where((c) => c['is_emergency'] == true &&
-            (c['phone'] ?? '').toString().trim().isNotEmpty);
-        final mainContact = emergency.isEmpty ? null : emergency.first;
-        final phone = mainContact?['phone']?.toString().trim();
-        return _buildProfile(context, name, initials, contacts, phone);
+        final initials = name
+            .split(RegExp(r'\s+'))
+            .where((p) => p.isNotEmpty)
+            .take(2)
+            .map((part) => part.characters.first.toUpperCase())
+            .join();
+        final age = data['age'] as int?;
+        final condition = (data['condition'] ?? '').toString().trim();
+        final contactCount = data['contactCount'] as int;
+        final lastHelp = data['lastHelp'] as Map<String, dynamic>?;
+
+        return RefreshIndicator(
+          onRefresh: () async => _retry(),
+          child: _buildProfile(context, data, name, initials, age, condition,
+              contactCount, lastHelp),
+        );
       },
     );
   }
 
-  Widget _buildProfile(BuildContext context, String name, String initials,
-      List<Map<String, dynamic>> contacts, String? phone) {
+  Widget _buildProfile(
+      BuildContext context,
+      Map<String, dynamic> data,
+      String name,
+      String initials,
+      int? age,
+      String condition,
+      int contactCount,
+      Map<String, dynamic>? lastHelp,
+      ) {
+    final ageText = age == null ? 'Not provided' : '$age years old';
+    final conditionText = condition.isEmpty ? 'Not provided' : condition;
+
     return ListView(
       padding: EdgeInsets.zero,
       children: [
@@ -108,14 +215,31 @@ class _PatientInfoScreenState extends State<PatientInfoScreen> {
                   padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
                   child: Column(
                     children: [
-                      const SizedBox(
+                      SizedBox(
                         height: 44,
-                        child: Center(
-                          child: Text('Patient profile',
-                              style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700)),
+                        child: Row(
+                          children: [
+                            const SizedBox(width: 44),
+                            const Expanded(
+                              child: Center(
+                                child: Text('Patient profile',
+                                    style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700)),
+                              ),
+                            ),
+                            Material(
+                              color: const Color(0x29FFFFFF),
+                              shape: const CircleBorder(),
+                              child: IconButton(
+                                tooltip: 'Edit patient',
+                                onPressed: () => _openEditor(data),
+                                icon: const Icon(Icons.edit_outlined,
+                                    color: Colors.white, size: 20),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -147,8 +271,10 @@ class _PatientInfoScreenState extends State<PatientInfoScreen> {
                         spacing: 8,
                         runSpacing: 8,
                         children: [
-                          _chip('Age not provided'),
-                          _chip('Condition not provided'),
+                          _chip(age == null ? 'Age not provided' : ageText),
+                          _chip(condition.isEmpty
+                              ? 'Condition not provided'
+                              : condition),
                         ],
                       ),
                     ],
@@ -163,64 +289,33 @@ class _PatientInfoScreenState extends State<PatientInfoScreen> {
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
           child: Column(
             children: [
-              // Details
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: Column(
-                  children: [
-                    _infoRow(Icons.person_outline, 'Full name', name),
-                    const Divider(height: 1, color: AppColors.softBlue),
-                    _infoRow(Icons.cake_outlined, 'Age', 'Not provided'),
-                    const Divider(height: 1, color: AppColors.softBlue),
-                    _infoRow(
-                        Icons.favorite_border_rounded, 'Condition', 'Not provided'),
-                  ],
+              // Details (tap to edit)
+              Material(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => _openEditor(data),
+                  child: Padding(
+                    padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    child: Column(
+                      children: [
+                        _infoRow(Icons.person_outline, 'Full name', name),
+                        const Divider(height: 1, color: AppColors.softBlue),
+                        _infoRow(Icons.cake_outlined, 'Age', ageText),
+                        const Divider(height: 1, color: AppColors.softBlue),
+                        _infoRow(Icons.favorite_border_rounded, 'Condition',
+                            conditionText),
+                      ],
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(height: 14),
 
-              // Main contact
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppColors.lightGreen,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Main contact',
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.greenText)),
-                          const SizedBox(height: 2),
-                          Text(phone ?? 'No emergency contact with a phone number',
-                              style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.ink)),
-                        ],
-                      ),
-                    ),
-                    if (phone != null)
-                      CircleIconButton(
-                        icon: Icons.call_outlined,
-                        tooltip: 'Call main contact',
-                        background: AppColors.green,
-                        color: Colors.white,
-                        onPressed: () => callNumber(context, phone),
-                      ),
-                  ],
-                ),
-              ),
+              // Last help request (replaces the old call card)
+              _helpCard(lastHelp),
               const SizedBox(height: 14),
 
               // Familiar faces
@@ -252,10 +347,10 @@ class _PatientInfoScreenState extends State<PatientInfoScreen> {
                                       color: AppColors.ink)),
                               const SizedBox(height: 2),
                               Text(
-                                contacts.isEmpty
+                                contactCount == 0
                                     ? 'Add people $name knows'
-                                    : '${contacts.length} '
-                                    '${contacts.length == 1 ? 'person' : 'people'} $name knows',
+                                    : '$contactCount '
+                                    '${contactCount == 1 ? 'person' : 'people'} $name knows',
                                 style: const TextStyle(
                                     fontSize: 12, color: AppColors.muted),
                               ),
@@ -273,6 +368,79 @@ class _PatientInfoScreenState extends State<PatientInfoScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _helpCard(Map<String, dynamic>? lastHelp) {
+    Color bg;
+    Color badgeBg;
+    Color iconColor;
+    Color titleColor;
+    IconData icon;
+    String title;
+    String subtitle;
+
+    if (lastHelp == null) {
+      bg = Colors.white;
+      badgeBg = AppColors.lightBlue;
+      iconColor = AppColors.deepBlue;
+      titleColor = AppColors.ink;
+      icon = Icons.notifications_none_rounded;
+      title = 'No help requests yet';
+      subtitle = 'You will see it here when the patient asks for help';
+    } else if (lastHelp['acknowledged_at'] == null) {
+      bg = _lightRed;
+      badgeBg = _red;
+      iconColor = Colors.white;
+      titleColor = _red;
+      icon = Icons.notifications_active_rounded;
+      title = 'Waiting for you';
+      subtitle = 'Asked ${_when(lastHelp['created_at']?.toString())}';
+    } else {
+      bg = AppColors.lightGreen;
+      badgeBg = AppColors.midGreen;
+      iconColor = AppColors.green;
+      titleColor = AppColors.greenText;
+      icon = Icons.check_circle_outline_rounded;
+      title = 'Answered';
+      subtitle = 'Asked ${_when(lastHelp['created_at']?.toString())}'
+          ' · answered ${_when(lastHelp['acknowledged_at']?.toString())}';
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: Row(
+        children: [
+          IconBadge(icon: icon, background: badgeBg, color: iconColor),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Last help request',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.muted)),
+                const SizedBox(height: 2),
+                Text(title,
+                    style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: titleColor)),
+                const SizedBox(height: 2),
+                Text(subtitle,
+                    style:
+                    const TextStyle(fontSize: 12, color: AppColors.muted)),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -301,21 +469,250 @@ class _PatientInfoScreenState extends State<PatientInfoScreen> {
       children: [
         IconBadge(icon: icon),
         const SizedBox(width: 14),
-        Expanded(child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label,
-                style:
-                const TextStyle(fontSize: 12, color: AppColors.muted)),
-            const SizedBox(height: 2),
-            Text(value,
-                style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.ink)),
-          ],
-        )),
+        Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label,
+                    style:
+                    const TextStyle(fontSize: 12, color: AppColors.muted)),
+                const SizedBox(height: 2),
+                Text(value,
+                    style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.ink)),
+              ],
+            )),
       ],
     ),
   );
+}
+
+/// Bottom sheet form to edit name, age and condition.
+class _EditPatientSheet extends StatefulWidget {
+  final String patientId;
+  final String name;
+  final int? age;
+  final String condition;
+
+  const _EditPatientSheet({
+    required this.patientId,
+    required this.name,
+    required this.age,
+    required this.condition,
+  });
+
+  @override
+  State<_EditPatientSheet> createState() => _EditPatientSheetState();
+}
+
+class _EditPatientSheetState extends State<_EditPatientSheet> {
+  static const _quickConditions = [
+    'Dementia',
+    "Alzheimer's",
+    'Mild cognitive impairment',
+  ];
+
+  late final _name = TextEditingController(text: widget.name);
+  late final _age =
+  TextEditingController(text: widget.age == null ? '' : '${widget.age}');
+  late final _condition = TextEditingController(text: widget.condition);
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _age.dispose();
+    _condition.dispose();
+    super.dispose();
+  }
+
+  void _snack(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _save() async {
+    final name = _name.text.trim();
+    final ageText = _age.text.trim();
+    final condition = _condition.text.trim();
+
+    if (name.isEmpty) {
+      _snack('Please enter a name.');
+      return;
+    }
+    int? age;
+    if (ageText.isNotEmpty) {
+      age = int.tryParse(ageText);
+      if (age == null || age < 1 || age > 120) {
+        _snack('Please enter a valid age (1–120).');
+        return;
+      }
+    }
+
+    setState(() => _saving = true);
+    try {
+      await Supabase.instance.client.rpc('update_patient_profile', params: {
+        'p_patient_id': widget.patientId,
+        'p_full_name': name,
+        'p_age': age,
+        'p_condition': condition.isEmpty ? null : condition,
+      });
+      if (mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _saving = false);
+        _snack('Could not save: $error');
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding:
+      EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text('Edit patient',
+                        style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.ink)),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: _saving ? null : () => Navigator.pop(context),
+                    icon: const Icon(Icons.close_rounded,
+                        color: AppColors.muted),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              _label('Full name'),
+              _field(_name, 'e.g. John Doe'),
+              const SizedBox(height: 14),
+              _label('Age'),
+              _field(
+                _age,
+                'e.g. 72',
+                keyboard: TextInputType.number,
+                formatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(3),
+                ],
+              ),
+              const SizedBox(height: 14),
+              _label('Condition'),
+              _field(_condition, 'e.g. Dementia'),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: _quickConditions.map((c) {
+                  final selected = _condition.text.trim() == c;
+                  return ChoiceChip(
+                    label: Text(c),
+                    selected: selected,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() {
+                      _condition.text = c;
+                    }),
+                    selectedColor: AppColors.blue,
+                    backgroundColor: Colors.white,
+                    labelStyle: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: selected ? AppColors.ink : AppColors.deepBlue,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(
+                        color: selected
+                            ? Colors.transparent
+                            : const Color(0xFFDDE5EE),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                height: 54,
+                child: FilledButton.icon(
+                  onPressed: _saving ? null : _save,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.deepBlue,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18)),
+                  ),
+                  icon: _saving
+                      ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white),
+                  )
+                      : const Icon(Icons.check_rounded),
+                  label: const Text('Save',
+                      style: TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w700)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _label(String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(text,
+        style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: AppColors.ink)),
+  );
+
+  Widget _field(
+      TextEditingController c,
+      String hint, {
+        TextInputType? keyboard,
+        List<TextInputFormatter>? formatters,
+      }) =>
+      TextField(
+        controller: c,
+        keyboardType: keyboard,
+        inputFormatters: formatters,
+        onChanged: (_) => setState(() {}),
+        decoration: InputDecoration(
+          hintText: hint,
+          hintStyle: const TextStyle(color: AppColors.muted),
+          filled: true,
+          fillColor: const Color(0xFFF6F8FA),
+          contentPadding:
+          const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: const BorderSide(color: Color(0xFFDDE5EE)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: const BorderSide(color: Color(0xFFDDE5EE)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: const BorderSide(color: AppColors.deepBlue, width: 2),
+          ),
+        ),
+      );
 }

@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../constants/colors.dart';
@@ -184,21 +186,33 @@ class ContactAvatar extends StatelessWidget {
   }
 }
 
-/// Opens the phone dialer with this number.
+/// On a phone: opens the dialer with this number.
+/// On web (Edge/Chrome): copies the number instead, since there is no dialer.
 Future<void> callNumber(BuildContext context, String phone) async {
-  final uri = Uri(scheme: 'tel', path: phone.replaceAll(' ', ''));
-  try {
-    final ok = await launchUrl(uri);
-    if (!ok && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not open the dialer for $phone')),
-      );
-    }
-  } catch (_) {
+  final number = phone.trim();
+  if (number.isEmpty) return;
+
+  Future<void> copy() async {
+    await Clipboard.setData(ClipboardData(text: number));
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not open the dialer for $phone')),
+        SnackBar(content: Text('Number copied: $number')),
       );
     }
+  }
+
+  // Web has no phone dialer → copy the number
+  if (kIsWeb) {
+    await copy();
+    return;
+  }
+
+  // Phone → open the normal dialer
+  final uri = Uri(scheme: 'tel', path: number.replaceAll(' ', ''));
+  try {
+    final ok = await launchUrl(uri);
+    if (!ok) await copy();
+  } catch (_) {
+    await copy();
   }
 }
