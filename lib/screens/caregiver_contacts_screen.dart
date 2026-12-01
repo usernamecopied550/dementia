@@ -169,7 +169,6 @@ class _CaregiverContactsScreenState extends State<CaregiverContactsScreen> {
                     return _ContactCard(
                       contact: c,
                       colorIndex: contacts.indexOf(c),
-                      onCall: () => callNumber(context, c.phone),
                       onEdit: () => _openEditor(c),
                     );
                   },
@@ -186,13 +185,11 @@ class _CaregiverContactsScreenState extends State<CaregiverContactsScreen> {
 class _ContactCard extends StatelessWidget {
   final Contact contact;
   final int colorIndex;
-  final VoidCallback onCall;
   final VoidCallback onEdit;
 
   const _ContactCard({
     required this.contact,
     required this.colorIndex,
-    required this.onCall,
     required this.onEdit,
   });
 
@@ -256,45 +253,29 @@ class _ContactCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            contact.phone,
+            contact.phone.isEmpty ? 'No phone number' : contact.phone,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 12, color: AppColors.muted),
           ),
           const Spacer(),
-          Row(
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: 44,
-                  child: FilledButton.icon(
-                    onPressed: contact.phone.isEmpty ? null : onCall,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.lightGreen,
-                      foregroundColor: AppColors.greenText,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14)),
-                      padding: EdgeInsets.zero,
-                    ),
-                    icon: const Icon(Icons.call_outlined, size: 16),
-                    label: const Text('Call',
-                        style: TextStyle(
-                            fontSize: 13, fontWeight: FontWeight.w600)),
-                  ),
-                ),
+          // Full-width Edit button (no Call button)
+          SizedBox(
+            width: double.infinity,
+            height: 44,
+            child: FilledButton.icon(
+              onPressed: onEdit,
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.softBlue,
+                foregroundColor: AppColors.deepBlue,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+                padding: EdgeInsets.zero,
               ),
-              const SizedBox(width: 8),
-              Material(
-                color: AppColors.softBlue,
-                borderRadius: BorderRadius.circular(14),
-                child: IconButton(
-                  tooltip: 'Edit ${contact.name}',
-                  onPressed: onEdit,
-                  icon: const Icon(Icons.edit_outlined,
-                      color: AppColors.deepBlue, size: 18),
-                ),
-              ),
-            ],
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              label: const Text('Edit',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            ),
           ),
         ],
       ),

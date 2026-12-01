@@ -131,7 +131,7 @@ class _FamilyScreenState extends State<FamilyScreen> {
   }
 }
 
-/// Big photo, name, relation and a reminder of who they are.
+/// Big photo, name, relation, phone number and a reminder of who they are.
 class _PersonCard extends StatelessWidget {
   final Contact contact;
   final int colorIndex;
@@ -201,8 +201,41 @@ class _PersonCard extends StatelessWidget {
               ),
             ),
           ),
+
+          // Phone number (shown only, not tappable)
+          if (contact.phone.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding:
+              const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              decoration: BoxDecoration(
+                color: AppColors.lightGreen,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.phone_rounded,
+                      color: AppColors.green, size: 26),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Text(
+                      contact.phone,
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.greenText,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
           if (note != null && note.isNotEmpty) ...[
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(16),
