@@ -1,0 +1,7 @@
+policyname,roles,cmd,using_expression,with_check
+Caregivers can acknowledge help requests,{authenticated},UPDATE,(caregiver_id = auth.uid()),((caregiver_id = auth.uid()) AND (acknowledged_at IS NOT NULL))
+Caregivers can view their help requests,{authenticated},SELECT,(caregiver_id = auth.uid()),null
+Patients can send help requests,{authenticated},INSERT,null,"((patient_id = auth.uid()) AND (acknowledged_at IS NULL) AND (EXISTS ( SELECT 1
+   FROM caregiver_patients cp
+  WHERE ((cp.patient_id = auth.uid()) AND (cp.caregiver_id = help_requests.caregiver_id)))))"
+Patients can view their help requests,{authenticated},SELECT,(patient_id = auth.uid()),null

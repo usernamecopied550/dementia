@@ -21,6 +21,7 @@ class _CaregiverContactsScreenState extends State<CaregiverContactsScreen> {
   final _service = ContactService();
   String _search = '';
   String? _patientId;
+  String? _patientName; // first name of the linked patient
   List<Contact> _contacts = [];
   bool _loading = true;
   String? _error;
@@ -41,6 +42,7 @@ class _CaregiverContactsScreenState extends State<CaregiverContactsScreen> {
       if (_patientId == null) {
         _error = 'No patient is linked to this account.';
       } else {
+        _patientName = await _service.getPatientFirstName(_patientId!);
         final rows = await _service.fetchContacts(_patientId!);
         _contacts = await Future.wait(rows.map((r) async => Contact.fromMap(
           r,
@@ -62,6 +64,7 @@ class _CaregiverContactsScreenState extends State<CaregiverContactsScreen> {
         builder: (context) => CaregiverAddContactScreen(
           contact: contact,
           patientId: _patientId!,
+          patientName: _patientName,
         ),
       ),
     );
@@ -85,7 +88,9 @@ class _CaregiverContactsScreenState extends State<CaregiverContactsScreen> {
         child: Column(
           children: [
             PageHeader(
-              subtitle: 'Familiar faces for John',
+              subtitle: _patientName == null
+                  ? 'Familiar faces'
+                  : 'Familiar faces for $_patientName',
               title: 'Contacts',
               trailing: Material(
                 color: AppColors.deepBlue,
@@ -100,7 +105,9 @@ class _CaregiverContactsScreenState extends State<CaregiverContactsScreen> {
             const SizedBox(height: 16),
             if (contacts.isNotEmpty) ...[
               TextField(
-                onChanged: (v) => setState(() => _search = v),
+                onChanged: (v) => setState(() {
+                  _search = v;
+                }),
                 decoration: InputDecoration(
                   hintText: 'Search by name or relation',
                   hintStyle: const TextStyle(color: AppColors.muted),
@@ -141,7 +148,10 @@ class _CaregiverContactsScreenState extends State<CaregiverContactsScreen> {
                 ),
               )
                   : contacts.isEmpty
-                  ? _EmptyState(onAdd: () => _openEditor())
+                  ? _EmptyState(
+                patientName: _patientName,
+                onAdd: () => _openEditor(),
+              )
                   : RefreshIndicator(
                 onRefresh: _load,
                 child: GridView.builder(
@@ -159,7 +169,6 @@ class _CaregiverContactsScreenState extends State<CaregiverContactsScreen> {
                     return _ContactCard(
                       contact: c,
                       colorIndex: contacts.indexOf(c),
-                      onCall: () => callNumber(context, c.phone),
                       onEdit: () => _openEditor(c),
                     );
                   },
@@ -176,13 +185,11 @@ class _CaregiverContactsScreenState extends State<CaregiverContactsScreen> {
 class _ContactCard extends StatelessWidget {
   final Contact contact;
   final int colorIndex;
-  final VoidCallback onCall;
   final VoidCallback onEdit;
 
   const _ContactCard({
     required this.contact,
     required this.colorIndex,
-    required this.onCall,
     required this.onEdit,
   });
 
@@ -246,45 +253,29 @@ class _ContactCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            contact.phone,
+            contact.phone.isEmpty ? 'No phone number' : contact.phone,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 12, color: AppColors.muted),
           ),
           const Spacer(),
-          Row(
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: 44,
-                  child: FilledButton.icon(
-                    onPressed: onCall,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.lightGreen,
-                      foregroundColor: AppColors.greenText,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14)),
-                      padding: EdgeInsets.zero,
-                    ),
-                    icon: const Icon(Icons.call_outlined, size: 16),
-                    label: const Text('Call',
-                        style: TextStyle(
-                            fontSize: 13, fontWeight: FontWeight.w600)),
-                  ),
-                ),
+          // Full-width Edit button (no Call button)
+          SizedBox(
+            width: double.infinity,
+            height: 44,
+            child: FilledButton.icon(
+              onPressed: onEdit,
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.softBlue,
+                foregroundColor: AppColors.deepBlue,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+                padding: EdgeInsets.zero,
               ),
-              const SizedBox(width: 8),
-              Material(
-                color: AppColors.softBlue,
-                borderRadius: BorderRadius.circular(14),
-                child: IconButton(
-                  tooltip: 'Edit ${contact.name}',
-                  onPressed: onEdit,
-                  icon: const Icon(Icons.edit_outlined,
-                      color: AppColors.deepBlue, size: 18),
-                ),
-              ),
-            ],
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              label: const Text('Edit',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            ),
           ),
         ],
       ),
@@ -293,12 +284,14 @@ class _ContactCard extends StatelessWidget {
 }
 
 class _EmptyState extends StatelessWidget {
+  final String? patientName;
   final VoidCallback onAdd;
 
-  const _EmptyState({required this.onAdd});
+  const _EmptyState({required this.patientName, required this.onAdd});
 
   @override
   Widget build(BuildContext context) {
+    final who = patientName ?? 'the patient';
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -316,12 +309,12 @@ class _EmptyState extends StatelessWidget {
                   fontWeight: FontWeight.w800,
                   color: AppColors.ink)),
           const SizedBox(height: 6),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 30),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 30),
             child: Text(
-              'Add the people John knows, with a photo, so he can recognise them.',
+              'Add the people $who knows, with a photo, so they are easy to recognise.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.muted),
+              style: const TextStyle(color: AppColors.muted),
             ),
           ),
           const SizedBox(height: 20),
@@ -360,6 +353,22 @@ class ContactService {
         .limit(1)
         .maybeSingle();
     return row?['patient_id'] as String?;
+  }
+
+  /// First name of the patient (e.g. "Mary"), or null if not set.
+  Future<String?> getPatientFirstName(String patientId) async {
+    try {
+      final row = await _db
+          .from('profiles')
+          .select('full_name')
+          .eq('id', patientId)
+          .maybeSingle();
+      final full = (row?['full_name'] ?? '').toString().trim();
+      if (full.isEmpty) return null;
+      return full.split(RegExp(r'\s+')).first;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<List<Map<String, dynamic>>> fetchContacts(String patientId) async {
@@ -410,7 +419,7 @@ class ContactService {
     required String relationship,
     String? reminderNote,
     Uint8List? photoBytes,
-    bool? isEmergency, // NEW: only saved if given
+    bool? isEmergency,
   }) async {
     final data = <String, dynamic>{
       'full_name': fullName,

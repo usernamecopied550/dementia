@@ -7,6 +7,7 @@ import 'family_screen.dart';
 import 'welcome_screen.dart';
 import 'patient_pairing_screen.dart';
 import '../services/pairing_service.dart';
+import '../services/help_request_service.dart';
 import 'dart:async';
 import 'tasks_screen.dart';
 
@@ -37,9 +38,14 @@ class _HomeScreenState extends State<HomeScreen> {
   final Set<String> _shownReminders = {};
   bool _reminderShowing = false;
 
-  // Emergency contact (from the contacts table)
-  String? _emergencyName;
-  String? _emergencyPhone;
+  final _helpService = HelpRequestService();
+  bool _sendingHelp = false;
+
+  String? _helpStatus;
+  StreamSubscription<List<Map<String, dynamic>>>? _helpSubscription;
+  Timer? _helpStatusTimer;
+
+  static const _greenDuration = Duration(minutes: 15);
 
   static const _days = [
     'Monday', 'Tuesday', 'Wednesday', 'Thursday',
@@ -54,13 +60,22 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _linkedCaregiver = _pairing.getLinkedPersonName('patient');
+
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
-    _timer = Timer.periodic(const Duration(minutes: 1), (_) => _load());
+
+    _timer = Timer.periodic(
+      const Duration(minutes: 1),
+          (_) => _load(),
+    );
+
+    _watchHelpStatus();
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _helpSubscription?.cancel();
+    _helpStatusTimer?.cancel();
     super.dispose();
   }
 
@@ -126,31 +141,6 @@ class _HomeScreenState extends State<HomeScreen> {
       _taskError = true;
     }
 
-    // Emergency contact (first one with a phone number)
-    try {
-      final rows = await _db
-          .from('contacts')
-          .select('full_name, phone')
-          .eq('patient_id', uid)
-          .eq('is_emergency', true)
-          .order('created_at');
-
-      final withPhone = rows.where(
-              (r) => (r['phone'] ?? '').toString().trim().isNotEmpty);
-
-      if (withPhone.isNotEmpty) {
-        final c = withPhone.first;
-        _emergencyName = (c['full_name'] ?? '').toString();
-        _emergencyPhone = c['phone'].toString();
-      } else {
-        _emergencyName = null;
-        _emergencyPhone = null;
-      }
-    } catch (_) {
-      _emergencyName = null;
-      _emergencyPhone = null;
-    }
-
     _refreshing = false;
     if (!mounted) return;
     setState(() {
@@ -171,7 +161,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _checkReminders() async {
-    if (!mounted || _reminderShowing || _marking ||
+    if (!mounted || _reminderShowing || _marking || _sendingHelp ||
         ModalRoute.of(context)?.isCurrent != true) return;
     final now = DateTime.now();
     for (final task in _pending) {
@@ -283,7 +273,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _markDone() async {
     final uid = _db.auth.currentUser?.id;
     if (uid == null || _next == null || _marking || _refreshing) return;
+
     setState(() => _marking = true);
+
     try {
       await _db.from('task_completions').insert({
         'task_id': (_next!['id'] as num).toInt(),
@@ -293,94 +285,150 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not confirm completion. Refresh and try again.')),
+          const SnackBar(
+            content: Text(
+              'Could not confirm completion. Refresh and try again.',
+            ),
+          ),
         );
       }
     } finally {
       if (mounted) setState(() => _marking = false);
     }
+
     await _load();
+  }
+  void _watchHelpStatus() {
+    _helpSubscription = _helpService.watchPatientRequests().listen(
+          (requests) {
+        if (!mounted) return;
+
+        _helpStatusTimer?.cancel();
+
+        final hasPending = requests.any(
+              (request) => request['acknowledged_at'] == null,
+        );
+
+        if (hasPending) {
+          setState(() => _helpStatus = 'waiting');
+          return;
+        }
+
+        if (requests.isEmpty) {
+          setState(() => _helpStatus = null);
+          return;
+        }
+
+        final acknowledgedAt = DateTime.tryParse(
+          requests.first['acknowledged_at'].toString(),
+        );
+
+        if (acknowledgedAt == null) {
+          setState(() => _helpStatus = null);
+          return;
+        }
+
+        final elapsed = DateTime.now()
+            .toUtc()
+            .difference(acknowledgedAt.toUtc());
+
+        if (elapsed < _greenDuration) {
+          setState(() => _helpStatus = 'acknowledged');
+
+          final remaining = elapsed.isNegative
+              ? _greenDuration
+              : _greenDuration - elapsed;
+
+          _helpStatusTimer = Timer(remaining, () {
+            if (mounted) {
+              setState(() => _helpStatus = null);
+            }
+          });
+        } else {
+          setState(() => _helpStatus = null);
+        }
+      },
+      onError: (Object error) {
+        if (!mounted) return;
+
+        _helpStatusTimer?.cancel();
+        setState(() => _helpStatus = 'unknown');
+      },
+    );
   }
 
   Future<void> _askForHelp() async {
-    final phone = _emergencyPhone;
-    if (phone == null) return;
-    final firstName = (_emergencyName ?? '').trim().split(' ').first;
+    if (_sendingHelp) return;
+    setState(() => _sendingHelp = true);
+    try {
+      final caregiver = await _pairing.getLinkedPersonName('patient');
+      if (!mounted) return;
+      if (caregiver == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Link a caregiver first.')),
+        );
+        return;
+      }
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Ask for help?'),
+          content: Text('Send a help request to $caregiver? They will see it when Companion is open.',
+              style: const TextStyle(fontSize: 20)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true),
+                style: FilledButton.styleFrom(backgroundColor: _red),
+                child: const Text('Send request')),
+          ],
+        ),
+      );
+      if (yes != true || !mounted) return;
+      await _helpService.sendHelpRequest();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Request sent'),
+          content: const Text('Your request has been saved. Your caregiver may not have seen it yet.',
+              style: TextStyle(fontSize: 20)),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('OK'))],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
 
-    final yes = await showModalBottomSheet<bool>(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 80,
-                height: 80,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFFDECEC),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.call_rounded, color: _red, size: 40),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                'Call $firstName now?',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.ink,
-                ),
-              ),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                height: 68,
-                child: FilledButton.icon(
-                  onPressed: () => Navigator.pop(sheetContext, true),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: _red,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(22)),
-                  ),
-                  icon: const Icon(Icons.call_rounded, size: 30),
-                  label: const Text('Yes, call',
-                      style:
-                      TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
-                ),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                height: 64,
-                child: TextButton(
-                  onPressed: () => Navigator.pop(sheetContext, false),
-                  style: TextButton.styleFrom(
-                    backgroundColor: AppColors.softBlue,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(22)),
-                  ),
-                  child: const Text('No',
-                      style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.deepBlue)),
-                ),
+      if (e.toString().contains('HELP_REQUEST_PENDING')) {
+        await showDialog<void>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Request already sent'),
+            content: const Text(
+              'You already have a help request waiting for your caregiver.',
+              style: TextStyle(fontSize: 20),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('OK'),
               ),
             ],
           ),
-        ),
-      ),
-    );
-
-    if (yes == true && mounted) {
-      await callNumber(context, phone);
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not confirm your request was sent. Check your connection.',
+            ),
+          ),
+        );
+      }
+    }
+    finally {
+      if (mounted) setState(() => _sendingHelp = false);
     }
   }
 
@@ -449,11 +497,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   MaterialPageRoute(builder: (context) => const FamilyScreen()),
                 ),
               ),
-              // Help button is now third, under the 2 big buttons
-              if (_emergencyPhone != null) ...[
-                const SizedBox(height: 14),
-                _helpButton(),
-              ],
+              const SizedBox(height: 14),
+              _helpButton(),
             ],
           ),
         ),
@@ -462,17 +507,51 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _helpButton() {
-    final firstName = (_emergencyName ?? '').trim().split(' ').first;
+    final waiting = _helpStatus == 'waiting';
+    final acknowledged = _helpStatus == 'acknowledged';
+    final unknown = _helpStatus == 'unknown';
+
+    final color = acknowledged
+        ? AppColors.green
+        : waiting
+        ? const Color(0xFF98600F)
+        : _red;
+
+    final icon = acknowledged
+        ? Icons.check_circle_rounded
+        : waiting
+        ? Icons.schedule_rounded
+        : Icons.notifications_active_rounded;
+
+    final title = acknowledged
+        ? 'Request acknowledged'
+        : waiting
+        ? 'Request sent'
+        : 'I need help';
+
+    final subtitle = _sendingHelp
+        ? 'Please wait...'
+        : unknown
+        ? 'Status unavailable. Tap to request help'
+        : acknowledged
+        ? 'Tap if you need help again'
+        : waiting
+        ? 'Waiting for your caregiver'
+        : 'Notify your caregiver';
+
     return Material(
-      color: _red,
+      color: color,
       borderRadius: BorderRadius.circular(26),
       elevation: 3,
-      shadowColor: _red.withOpacity(0.4),
+      shadowColor: color.withOpacity(0.4),
       child: InkWell(
         borderRadius: BorderRadius.circular(26),
-        onTap: _askForHelp,
+        onTap: (_sendingHelp || waiting) ? null : _askForHelp,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+          padding: const EdgeInsets.symmetric(
+            horizontal: 18,
+            vertical: 18,
+          ),
           child: Row(
             children: [
               Container(
@@ -482,17 +561,20 @@ class _HomeScreenState extends State<HomeScreen> {
                   color: Colors.white.withOpacity(0.2),
                   borderRadius: BorderRadius.circular(22),
                 ),
-                child: const Icon(Icons.call_rounded,
-                    color: Colors.white, size: 36),
+                child: Icon(
+                  icon,
+                  color: Colors.white,
+                  size: 36,
+                ),
               ),
               const SizedBox(width: 18),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'I need help',
-                      style: TextStyle(
+                    Text(
+                      title,
+                      style: const TextStyle(
                         fontSize: 25,
                         fontWeight: FontWeight.w800,
                         color: Colors.white,
@@ -500,7 +582,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Call $firstName',
+                      subtitle,
                       style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w600,

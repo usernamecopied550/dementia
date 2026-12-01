@@ -18,3 +18,11 @@ Source: five Supabase metadata CSV exports, 27 November 2026. Contains 9 tables,
 - Verify task completion dates, storage access and all grants; test unauthorized access, reused codes and duplicate pairing. Dashboard locks are not a security boundary.
 - Auth trigger requires role and full_name metadata; configure email verification, redirect URLs and SMTP separately without committing secrets.
 
+
+## 30 November 2026 — incremental snapshot
+- 06_help_requests.sql documents the new table, constraints, four RLS policies, client grants, timestamp trigger, partial unique index and Realtime publication.
+- 07_patient_profile.sql documents age and condition and both observed RPC overloads, including their observed grants.
+- exports/ contains three additional dated metadata exports. The original counts above refer only to 27 November; this is not a full new database inventory.
+- Reference scripts only; no live changes or fresh-project execution performed. Policy permissiveness was not included in the new export (default PERMISSIVE assumed); ownership, sequence permissions and other unexported settings are not reconstructed.
+- Review which profile RPC the app uses; the UUID overload grants anon execution and lacks the explicit role/name validation of the three-argument version. Its relationship check still applies. Review trigger function execution grants too. Do not remove either overload until integration is checked.
+- Help requests are in-app only, not guaranteed emergency delivery. Six targeted access tests passed; not a comprehensive security audit.

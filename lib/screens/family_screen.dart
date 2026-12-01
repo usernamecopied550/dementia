@@ -6,7 +6,7 @@ import '../models/contact.dart';
 import '../widgets/caregiver_widgets.dart';
 import 'caregiver_contacts_screen.dart' show ContactService;
 
-/// The people the patient knows, added by the caregiver.
+/// The people the patient knows, to help him recognise them.
 class FamilyScreen extends StatefulWidget {
   const FamilyScreen({super.key});
 
@@ -131,6 +131,7 @@ class _FamilyScreenState extends State<FamilyScreen> {
   }
 }
 
+/// Big photo, name, relation, phone number and a reminder of who they are.
 class _PersonCard extends StatelessWidget {
   final Contact contact;
   final int colorIndex;
@@ -138,109 +139,117 @@ class _PersonCard extends StatelessWidget {
   const _PersonCard({required this.contact, required this.colorIndex});
 
   static const _red = Color(0xFFD32F2F);
-  static const _lightRed = Color(0xFFFDECEC);
 
   @override
   Widget build(BuildContext context) {
-    final firstName = contact.name.trim().split(' ').first;
     final note = contact.note;
 
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(26),
-        border: contact.isEmergency
-            ? Border.all(color: _red.withOpacity(0.5), width: 2)
-            : null,
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          // Photo + small red emergency badge
+          Stack(
+            clipBehavior: Clip.none,
             children: [
-              // Photo + red emergency badge
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  ContactAvatar(
-                      contact: contact, size: 88, colorIndex: colorIndex),
-                  if (contact.isEmergency)
-                    Positioned(
-                      top: -2,
-                      right: -2,
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: _red,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 3),
-                        ),
-                        child: const Icon(Icons.emergency_rounded,
-                            color: Colors.white, size: 15),
-                      ),
+              ContactAvatar(contact: contact, size: 140, colorIndex: colorIndex),
+              if (contact.isEmergency)
+                Positioned(
+                  top: 4,
+                  right: 4,
+                  child: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: _red,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 3),
                     ),
-                ],
-              ),
-              const SizedBox(width: 18),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      contact.name,
-                      style: const TextStyle(
-                        fontSize: 25,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.ink,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        _tag(contact.relation, AppColors.lightBlue,
-                            AppColors.deepBlue),
-                        if (contact.isEmergency)
-                          _tag('Emergency', _lightRed, _red),
-                      ],
-                    ),
-                  ],
+                    child: const Icon(Icons.emergency_rounded,
+                        color: Colors.white, size: 18),
+                  ),
                 ),
-              ),
             ],
           ),
-          if (note != null && note.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            Text(
-              note,
+          const SizedBox(height: 16),
+          Text(
+            contact.name,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.w800,
+              color: AppColors.ink,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppColors.lightBlue,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Text(
+              contact.relation,
               style: const TextStyle(
                 fontSize: 19,
-                height: 1.3,
-                color: AppColors.muted,
+                fontWeight: FontWeight.w700,
+                color: AppColors.deepBlue,
+              ),
+            ),
+          ),
+
+          // Phone number (shown only, not tappable)
+          if (contact.phone.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding:
+              const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              decoration: BoxDecoration(
+                color: AppColors.lightGreen,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.phone_rounded,
+                      color: AppColors.green, size: 26),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Text(
+                      contact.phone,
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.greenText,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
-          if (contact.phone.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            SizedBox(
+
+          if (note != null && note.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Container(
               width: double.infinity,
-              height: 64,
-              child: FilledButton.icon(
-                onPressed: () => callNumber(context, contact.phone),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.green,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20)),
-                ),
-                icon: const Icon(Icons.call_rounded, size: 28),
-                label: Text(
-                  'Call $firstName',
-                  style: const TextStyle(
-                      fontSize: 22, fontWeight: FontWeight.w800),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppColors.softBlue,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Text(
+                note,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 20,
+                  height: 1.35,
+                  color: AppColors.ink,
                 ),
               ),
             ),
@@ -249,20 +258,4 @@ class _PersonCard extends StatelessWidget {
       ),
     );
   }
-
-  Widget _tag(String text, Color bg, Color fg) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-    decoration: BoxDecoration(
-      color: bg,
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Text(
-      text,
-      style: TextStyle(
-        fontSize: 17,
-        fontWeight: FontWeight.w700,
-        color: fg,
-      ),
-    ),
-  );
 }
