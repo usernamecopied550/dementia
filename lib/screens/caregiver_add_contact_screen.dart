@@ -11,11 +11,13 @@ import 'caregiver_contacts_screen.dart' show ContactService;
 class CaregiverAddContactScreen extends StatefulWidget {
   final Contact? contact; // null = add, not null = edit
   final String patientId;
+  final String? patientName; // first name, e.g. "Mary"
 
   const CaregiverAddContactScreen({
     super.key,
     this.contact,
     required this.patientId,
+    this.patientName,
   });
 
   @override
@@ -43,6 +45,9 @@ class _CaregiverAddContactScreenState extends State<CaregiverAddContactScreen> {
 
   bool get _isEdit => widget.contact?.id != null;
 
+  /// "Mary" or "the patient" if the name isn't set
+  String get _who => widget.patientName ?? 'the patient';
+
   @override
   void dispose() {
     _name.dispose();
@@ -59,7 +64,9 @@ class _CaregiverAddContactScreenState extends State<CaregiverAddContactScreen> {
     );
     if (file == null) return;
     final bytes = await file.readAsBytes();
-    setState(() => _photoBytes = bytes);
+    setState(() {
+      _photoBytes = bytes;
+    });
   }
 
   Future<void> _save() async {
@@ -71,12 +78,9 @@ class _CaregiverAddContactScreenState extends State<CaregiverAddContactScreen> {
     final phone = _phone.text.trim();
     final note = _note.text.trim();
 
-    if (_isEmergency && phone.isEmpty) {
-      _snack('An emergency contact needs a phone number.');
-      return;
-    }
-
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+    });
     try {
       if (_isEdit) {
         await _service.updateContact(
@@ -103,7 +107,11 @@ class _CaregiverAddContactScreenState extends State<CaregiverAddContactScreen> {
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       _snack('Could not save: $e');
-      if (mounted) setState(() => _saving = false);
+      if (mounted) {
+        setState(() {
+          _saving = false;
+        });
+      }
     }
   }
 
@@ -123,13 +131,19 @@ class _CaregiverAddContactScreenState extends State<CaregiverAddContactScreen> {
       ),
     );
     if (ok != true) return;
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+    });
     try {
       await _service.deleteContact(widget.contact!.id!);
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       _snack('Could not delete: $e');
-      if (mounted) setState(() => _saving = false);
+      if (mounted) {
+        setState(() {
+          _saving = false;
+        });
+      }
     }
   }
 
@@ -231,23 +245,24 @@ class _CaregiverAddContactScreenState extends State<CaregiverAddContactScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  const Text(
-                    'A clear, recent face photo helps John recognise them',
+                  Text(
+                    'A clear, recent face photo helps $_who recognise them',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, color: AppColors.muted),
+                    style:
+                    const TextStyle(fontSize: 12, color: AppColors.muted),
                   ),
                   const SizedBox(height: 16),
                   _card([
                     _label('Full name'),
                     _field(_name, 'e.g. Sarah Doe'),
                     const SizedBox(height: 14),
-                    _label('Phone number'),
-                    _field(_phone, '+212 6 00 00 00 00',
+                    _label('Phone number (optional)'),
+                    _field(_phone, '+48 500 000 000',
                         keyboard: TextInputType.phone),
                   ]),
                   const SizedBox(height: 12),
                   _card([
-                    _label('Who is this person to John?'),
+                    _label('Who is this person to $_who?'),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
@@ -257,7 +272,9 @@ class _CaregiverAddContactScreenState extends State<CaregiverAddContactScreen> {
                           label: Text(r),
                           selected: sel,
                           showCheckmark: false,
-                          onSelected: (_) => setState(() => _relation = r),
+                          onSelected: (_) => setState(() {
+                            _relation = r;
+                          }),
                           selectedColor: AppColors.blue,
                           backgroundColor: Colors.white,
                           labelStyle: TextStyle(
@@ -276,10 +293,10 @@ class _CaregiverAddContactScreenState extends State<CaregiverAddContactScreen> {
                       }).toList(),
                     ),
                     const SizedBox(height: 16),
-                    const Text.rich(
+                    Text.rich(
                       TextSpan(
-                        text: 'How to remind John who they are ',
-                        children: [
+                        text: 'How to remind $_who who they are ',
+                        children: const [
                           TextSpan(
                             text: '(optional)',
                             style: TextStyle(
@@ -288,7 +305,7 @@ class _CaregiverAddContactScreenState extends State<CaregiverAddContactScreen> {
                           ),
                         ],
                       ),
-                      style: TextStyle(
+                      style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
                           color: AppColors.ink),
@@ -299,7 +316,7 @@ class _CaregiverAddContactScreenState extends State<CaregiverAddContactScreen> {
                   ]),
                   const SizedBox(height: 12),
 
-                  // NEW: Emergency contact switch
+                  // Emergency contact switch
                   Container(
                     padding: const EdgeInsets.fromLTRB(18, 14, 10, 14),
                     decoration: BoxDecoration(
@@ -338,7 +355,7 @@ class _CaregiverAddContactScreenState extends State<CaregiverAddContactScreen> {
                               ),
                               SizedBox(height: 2),
                               Text(
-                                'John can call them with the red help button',
+                                'Shown with a red badge in the family list',
                                 style: TextStyle(
                                     fontSize: 12, color: AppColors.muted),
                               ),
@@ -349,7 +366,9 @@ class _CaregiverAddContactScreenState extends State<CaregiverAddContactScreen> {
                           value: _isEmergency,
                           activeColor: Colors.white,
                           activeTrackColor: _red,
-                          onChanged: (v) => setState(() => _isEmergency = v),
+                          onChanged: (v) => setState(() {
+                            _isEmergency = v;
+                          }),
                         ),
                       ],
                     ),

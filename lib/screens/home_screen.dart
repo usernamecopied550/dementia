@@ -41,6 +41,12 @@ class _HomeScreenState extends State<HomeScreen> {
   final _helpService = HelpRequestService();
   bool _sendingHelp = false;
 
+  String? _helpStatus;
+  StreamSubscription<List<Map<String, dynamic>>>? _helpSubscription;
+  Timer? _helpStatusTimer;
+
+  static const _greenDuration = Duration(minutes: 15);
+
   static const _days = [
     'Monday', 'Tuesday', 'Wednesday', 'Thursday',
     'Friday', 'Saturday', 'Sunday',
@@ -54,13 +60,22 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _linkedCaregiver = _pairing.getLinkedPersonName('patient');
+
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
-    _timer = Timer.periodic(const Duration(minutes: 1), (_) => _load());
+
+    _timer = Timer.periodic(
+      const Duration(minutes: 1),
+          (_) => _load(),
+    );
+
+    _watchHelpStatus();
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _helpSubscription?.cancel();
+    _helpStatusTimer?.cancel();
     super.dispose();
   }
 
@@ -283,6 +298,64 @@ class _HomeScreenState extends State<HomeScreen> {
 
     await _load();
   }
+  void _watchHelpStatus() {
+    _helpSubscription = _helpService.watchPatientRequests().listen(
+          (requests) {
+        if (!mounted) return;
+
+        _helpStatusTimer?.cancel();
+
+        final hasPending = requests.any(
+              (request) => request['acknowledged_at'] == null,
+        );
+
+        if (hasPending) {
+          setState(() => _helpStatus = 'waiting');
+          return;
+        }
+
+        if (requests.isEmpty) {
+          setState(() => _helpStatus = null);
+          return;
+        }
+
+        final acknowledgedAt = DateTime.tryParse(
+          requests.first['acknowledged_at'].toString(),
+        );
+
+        if (acknowledgedAt == null) {
+          setState(() => _helpStatus = null);
+          return;
+        }
+
+        final elapsed = DateTime.now()
+            .toUtc()
+            .difference(acknowledgedAt.toUtc());
+
+        if (elapsed < _greenDuration) {
+          setState(() => _helpStatus = 'acknowledged');
+
+          final remaining = elapsed.isNegative
+              ? _greenDuration
+              : _greenDuration - elapsed;
+
+          _helpStatusTimer = Timer(remaining, () {
+            if (mounted) {
+              setState(() => _helpStatus = null);
+            }
+          });
+        } else {
+          setState(() => _helpStatus = null);
+        }
+      },
+      onError: (Object error) {
+        if (!mounted) return;
+
+        _helpStatusTimer?.cancel();
+        setState(() => _helpStatus = 'unknown');
+      },
+    );
+  }
 
   Future<void> _askForHelp() async {
     if (_sendingHelp) return;
@@ -434,16 +507,51 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _helpButton() {
+    final waiting = _helpStatus == 'waiting';
+    final acknowledged = _helpStatus == 'acknowledged';
+    final unknown = _helpStatus == 'unknown';
+
+    final color = acknowledged
+        ? AppColors.green
+        : waiting
+        ? const Color(0xFF98600F)
+        : _red;
+
+    final icon = acknowledged
+        ? Icons.check_circle_rounded
+        : waiting
+        ? Icons.schedule_rounded
+        : Icons.notifications_active_rounded;
+
+    final title = acknowledged
+        ? 'Request acknowledged'
+        : waiting
+        ? 'Request sent'
+        : 'I need help';
+
+    final subtitle = _sendingHelp
+        ? 'Please wait...'
+        : unknown
+        ? 'Status unavailable. Tap to request help'
+        : acknowledged
+        ? 'Tap if you need help again'
+        : waiting
+        ? 'Waiting for your caregiver'
+        : 'Notify your caregiver';
+
     return Material(
-      color: _red,
+      color: color,
       borderRadius: BorderRadius.circular(26),
       elevation: 3,
-      shadowColor: _red.withOpacity(0.4),
+      shadowColor: color.withOpacity(0.4),
       child: InkWell(
         borderRadius: BorderRadius.circular(26),
-        onTap: _sendingHelp ? null : _askForHelp,
+        onTap: (_sendingHelp || waiting) ? null : _askForHelp,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+          padding: const EdgeInsets.symmetric(
+            horizontal: 18,
+            vertical: 18,
+          ),
           child: Row(
             children: [
               Container(
@@ -453,17 +561,20 @@ class _HomeScreenState extends State<HomeScreen> {
                   color: Colors.white.withOpacity(0.2),
                   borderRadius: BorderRadius.circular(22),
                 ),
-                child: const Icon(Icons.notifications_active_rounded,
-                    color: Colors.white, size: 36),
+                child: Icon(
+                  icon,
+                  color: Colors.white,
+                  size: 36,
+                ),
               ),
               const SizedBox(width: 18),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'I need help',
-                      style: TextStyle(
+                    Text(
+                      title,
+                      style: const TextStyle(
                         fontSize: 25,
                         fontWeight: FontWeight.w800,
                         color: Colors.white,
@@ -471,7 +582,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      _sendingHelp ? 'Please wait...' : 'Notify your caregiver',
+                      subtitle,
                       style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w600,

@@ -73,7 +73,23 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 500),
-          child: pages[_index],
+          child: Column(
+            children: [
+              if (_patientName != null)
+                SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: HelpRequestBanner(
+                      patientName: _patientName!,
+                    ),
+                  ),
+                ),
+              Expanded(
+                child: pages[_index],
+              ),
+            ],
+          ),
         ),
       ),
       // Bottom bar: same max width as the page content, centred
@@ -219,10 +235,7 @@ class _CaregiverDashboardState extends State<CaregiverDashboard> {
                 ),
                 const SizedBox(height: 18),
                 CaregiverConnectionBanner(onConnectionChanged: widget.onConnectionChanged),
-                if (widget.patientName != null)
-                  HelpRequestBanner(
-                    patientName: widget.patientName!,
-                  ),
+
                 if (widget.patientName == null) ...[
                   const SizedBox(height: 16),
                   if (!widget.checking) TextButton(onPressed: widget.onConnectionChanged,

@@ -76,4 +76,14 @@ class HelpRequestService {
       return pending;
     });
   }
+  // Patient watches their own help requests
+  Stream<List<Map<String, dynamic>>> watchPatientRequests() {
+    final userId = supabase.auth.currentUser!.id;
+
+    return supabase
+        .from('help_requests')
+        .stream(primaryKey: ['id'])
+        .eq('patient_id', userId)
+        .order('created_at', ascending: false);
+  }
 }
